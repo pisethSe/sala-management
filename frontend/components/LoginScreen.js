@@ -1,7 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { Badge } from '@/components/ui/badge';
+import { Badge } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
