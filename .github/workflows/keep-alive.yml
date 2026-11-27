@@ -1,39 +1,48 @@
-name: Keep Supabase project awake
+name: Keep services awake
 
-# Supabase pauses free-tier projects after 7 days without activity, which takes
-# the whole app offline. This scheduled ping counts as activity and keeps the
-# project (and its database) online.
+# Two free-tier services go to sleep when idle, and a sleeping instance costs
+# the first request ~50 seconds instead of <1 second:
+#   * Supabase pauses free projects after 7 days without activity.
+#   * Render spins free web services down after 15 minutes without a request.
 #
-# Note: GitHub disables scheduled workflows in repositories that have had no
-# commits for 60 days. If that happens, re-enable it in the Actions tab.
+# This scheduled ping counts as activity for both, so every operation stays
+# under a second. The repository is public, so Actions minutes are unlimited.
+#
+# Note: GitHub disables scheduled workflows in repositories with no commits for
+# 60 days. If that happens, re-enable it in the Actions tab.
 
 on:
   schedule:
-    - cron: '17 3 * * *' # every day at 03:17 UTC
+    - cron: '*/10 * * * *' # every 10 minutes — inside Render's 15-minute limit
   workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase Auth (keeps the project active)
-        run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' \
-            "https://akcehyzvupivjiwqgclu.supabase.co/auth/v1/health" \
-            -H "apikey: sb_publishable_3WCAEpBag2YTN-MvLx-8NQ_6biRddfg")
-          echo "Supabase auth health: HTTP $code"
-          if [ "$code" != "200" ]; then
-            echo "::error::Supabase did not answer (HTTP $code). The project may be paused — restore it in the Supabase dashboard."
-            exit 1
-          fi
-
-      - name: Ping the API health endpoint (wakes the service and touches the DB)
+      - name: Ping the API health endpoint (keeps Render awake)
         run: |
           code=$(curl -s -m 180 -o /tmp/health.json -w '%{http_code}' \
             "https://sala-api-eugg.onrender.com/api/health")
           echo "API health: HTTP $code"
           cat /tmp/health.json 2>/dev/null || true
           echo
+          if [ "$code" != "200" ]; then
+            echo "::error::API did not answer (HTTP $code)."
+            exit 1
+          fi
           if ! grep -q '"database":"up"' /tmp/health.json 2>/dev/null; then
-            echo "::warning::API is up but the database is not reporting 'up'."
+            echo "::error::Database is not reporting 'up' — the Supabase project may be paused."
+            exit 1
+          fi
+
+      - name: Ping Supabase Auth (keeps the project active)
+        run: |
+          code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' \
+            "https://akcehyzvupivjiwqclu.supabase.co/auth/v1/health" \
+            -H "apikey: sb_publishable_3WCAEpBag2YTN-MvLx-8NQ_6biRddfg")
+          echo "Supabase auth health: HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Supabase did not answer (HTTP $code)."
+            exit 1
           fi
