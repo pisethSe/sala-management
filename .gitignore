@@ -7,3 +7,6 @@ dist/
 .env*.local
 .env
 .DS_Store
+
+# Backups of local env files
+.env*.bak
