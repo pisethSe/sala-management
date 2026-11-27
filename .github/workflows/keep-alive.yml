@@ -1,0 +1,39 @@
+name: Keep Supabase project awake
+
+# Supabase pauses free-tier projects after 7 days without activity, which takes
+# the whole app offline. This scheduled ping counts as activity and keeps the
+# project (and its database) online.
+#
+# Note: GitHub disables scheduled workflows in repositories that have had no
+# commits for 60 days. If that happens, re-enable it in the Actions tab.
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # every day at 03:17 UTC
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Auth (keeps the project active)
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            "https://akcehyzvupivjiwqgclu.supabase.co/auth/v1/health" \
+            -H "apikey: sb_publishable_3WCAEpBag2YTN-MvLx-8NQ_6biRddfg")
+          echo "Supabase auth health: HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Supabase did not answer (HTTP $code). The project may be paused — restore it in the Supabase dashboard."
+            exit 1
+          fi
+
+      - name: Ping the API health endpoint (wakes the service and touches the DB)
+        run: |
+          code=$(curl -s -m 180 -o /tmp/health.json -w '%{http_code}' \
+            "https://sala-api-eugg.onrender.com/api/health")
+          echo "API health: HTTP $code"
+          cat /tmp/health.json 2>/dev/null || true
+          echo
+          if ! grep -q '"database":"up"' /tmp/health.json 2>/dev/null; then
+            echo "::warning::API is up but the database is not reporting 'up'."
+          fi
