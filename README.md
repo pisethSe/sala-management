@@ -67,7 +67,7 @@ Coverage: `cd backend && npm run test:cov`.
 
 A `render.yaml` Blueprint is included — it deploys both services from this repo in one apply:
 
-- **`sala-api`** — Node web service (the NestJS API)
+- **`sala-api-eugg`** — Node web service (the NestJS API). Render appends a suffix when the `render.yaml` name (`sala-api`) is already taken; the live URL is `https://sala-api-eugg.onrender.com`.
 - **`sala-management`** — **static site** (the frontend is 100% client-side, so it ships as a CDN-hosted export: never sleeps, no cold starts)
 
 Manual setup instead of the Blueprint:
@@ -83,9 +83,9 @@ Manual setup instead of the Blueprint:
 4. **Apply** → the API health check: `/api/health`.
 
 Notes:
-- The services are wired together: the frontend's `NEXT_PUBLIC_API_URL` points at `https://sala-api.onrender.com` and the API's `CORS_ORIGIN` at `https://sala-management.onrender.com`. If Render renames a service (name taken), update the matching value and redeploy.
+- The services are wired together: the frontend's `NEXT_PUBLIC_API_URL` points at `https://sala-api-eugg.onrender.com` and the API's `CORS_ORIGIN` at `https://sala-management.onrender.com`. If Render renames a service, update the matching value and redeploy. Never point the frontend at `https://sala-api.onrender.com` — that is a different project.
 - **Redis is optional**: without `REDIS_URL` the API serves straight from PostgreSQL. To enable caching, create a Render **Key Value** (or Upstash) instance and set `REDIS_URL` on the API.
-- The free **API** plan spins down after ~15 min idle — the first request after a nap takes 30–60s. The static frontend **never sleeps**.
+- The free **API** plan spins down after ~15 min idle — the first request after a nap takes 30–60s. `.github/workflows/keep-alive.yml` pings it every 10 minutes for ~2h45m on a 3-hour schedule (GitHub's cron is best-effort and can start late), and the browser sends a heartbeat while a tab is open. The same job keeps the Supabase project from pausing after 7 days idle. For guaranteed <1s responses, point a free uptime monitor (UptimeRobot, cron-job.org) at `https://sala-api-eugg.onrender.com/api/health`. The static frontend **never sleeps**. GitHub disables scheduled workflows after 60 days without commits; re-enable it in the Actions tab if that happens.
 
 ## Environment
 

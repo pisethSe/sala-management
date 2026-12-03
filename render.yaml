@@ -11,6 +11,9 @@
 services:
   # ------------------------- API (NestJS + Redis cache) -------------------------
   - type: web
+    # Render appends a suffix when this name is taken; the live service is
+    # `sala-api-eugg` (https://sala-api-eugg.onrender.com). Keep this value so
+    # the Blueprint keeps tracking the existing service.
     name: sala-api
     runtime: node
     rootDir: backend
