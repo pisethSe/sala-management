@@ -18,6 +18,7 @@ describe('api()', () => {
     globalThis.fetch = vi.fn();
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -57,7 +58,36 @@ describe('api()', () => {
   });
 
   it('survives a non-JSON error body', async () => {
+    vi.useFakeTimers();
     globalThis.fetch.mockResolvedValue(new Response('not json', { status: 502, statusText: 'Bad Gateway' }));
-    await expect(api('GET', '/api/data')).rejects.toThrow('Bad Gateway');
+    const request = api('GET', '/api/data');
+    const assertion = expect(request).rejects.toThrow('Bad Gateway');
+    await vi.runAllTimersAsync();
+    await assertion;
+    // One attempt plus three retries for the transient 5xx.
+    expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('retries a dropped connection, then succeeds', async () => {
+    vi.useFakeTimers();
+    globalThis.fetch
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(jsonRes(200, { ok: true }));
+    const request = api('GET', '/api/health');
+    await vi.runAllTimersAsync();
+    await expect(request).resolves.toEqual({ ok: true });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a real API error', async () => {
+    globalThis.fetch.mockResolvedValue(jsonRes(401, { error: 'Sign in to continue' }));
+    await expect(api('GET', '/api/students')).rejects.toThrow('Sign in to continue');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('never retries a write that could duplicate a row', async () => {
+    globalThis.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(api('POST', '/api/students', { name: 'A' })).rejects.toThrow('Failed to fetch');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 });

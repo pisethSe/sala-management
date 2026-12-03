@@ -5,44 +5,80 @@ name: Keep services awake
 #   * Supabase pauses free projects after 7 days without activity.
 #   * Render spins free web services down after 15 minutes without a request.
 #
-# This scheduled ping counts as activity for both, so every operation stays
-# under a second. The repository is public, so Actions minutes are unlimited.
+# GitHub's cron is best-effort: a `*/10` schedule is routinely delayed by hours
+# on public repositories, which is useless against Render's 15-minute sleep.
+# So each run pings once, then keeps pinging every 10 minutes for ~2h45m. The
+# job is scheduled every 3 hours, so the services stay awake continuously even
+# when GitHub starts a run late. Public repositories get unlimited Actions
+# minutes, so the long job costs nothing.
 #
-# Note: GitHub disables scheduled workflows in repositories with no commits for
-# 60 days. If that happens, re-enable it in the Actions tab.
+# Note: GitHub disables scheduled workflows in public repositories with no
+# commits for 60 days. If that happens, re-enable it in the Actions tab.
 
 on:
   schedule:
-    - cron: '*/10 * * * *' # every 10 minutes — inside Render's 15-minute limit
+    - cron: '0 */3 * * *' # every 3 hours; the job itself covers ~2h45m
   workflow_dispatch:
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+env:
+  API_HEALTH: https://sala-api-eugg.onrender.com/api/health
+  SUPABASE_HEALTH: https://akcehyzvupivjiwqgclu.supabase.co/auth/v1/health
+  SUPABASE_KEY: sb_publishable_3WCAEpBag2YTN-MvLx-8NQ_6biRddfg
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 175
     steps:
-      - name: Ping the API health endpoint (keeps Render awake)
+      - name: First ping (fails loudly if a service is down)
         run: |
-          code=$(curl -s -m 180 -o /tmp/health.json -w '%{http_code}' \
-            "https://sala-api-eugg.onrender.com/api/health")
+          fail=0
+
+          code=$(curl -s -m 180 -o /tmp/health.json -w '%{http_code}' "$API_HEALTH" || echo 000)
           echo "API health: HTTP $code"
           cat /tmp/health.json 2>/dev/null || true
           echo
           if [ "$code" != "200" ]; then
             echo "::error::API did not answer (HTTP $code)."
-            exit 1
-          fi
-          if ! grep -q '"database":"up"' /tmp/health.json 2>/dev/null; then
+            fail=1
+          elif ! grep -q '"database":"up"' /tmp/health.json 2>/dev/null; then
             echo "::error::Database is not reporting 'up' — the Supabase project may be paused."
-            exit 1
+            fail=1
           fi
 
-      - name: Ping Supabase Auth (keeps the project active)
-        run: |
-          code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' \
-            "https://akcehyzvupivjiwqclu.supabase.co/auth/v1/health" \
-            -H "apikey: sb_publishable_3WCAEpBag2YTN-MvLx-8NQ_6biRddfg")
-          echo "Supabase auth health: HTTP $code"
+          # Supabase can answer slowly right after a pause; retry a few times.
+          for attempt in 1 2 3; do
+            code=$(curl -s -m 60 -o /dev/null -w '%{http_code}' \
+              "$SUPABASE_HEALTH" -H "apikey: $SUPABASE_KEY" || echo 000)
+            echo "Supabase auth health (attempt $attempt): HTTP $code"
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
           if [ "$code" != "200" ]; then
             echo "::error::Supabase did not answer (HTTP $code)."
-            exit 1
+            fail=1
           fi
+
+          exit $fail
+
+      - name: Keep pinging every 10 minutes for ~2h45m
+        run: |
+          deadline=$(( $(date +%s) + 9900 )) # 165 minutes
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            sleep 600
+            api=$(curl -s -m 180 -o /tmp/health.json -w '%{http_code}' "$API_HEALTH" || echo 000)
+            db=down
+            grep -q '"database":"up"' /tmp/health.json 2>/dev/null && db=up
+            supa=$(curl -s -m 60 -o /dev/null -w '%{http_code}' \
+              "$SUPABASE_HEALTH" -H "apikey: $SUPABASE_KEY" || echo 000)
+            echo "$(date -u +%H:%M:%S) API HTTP $api (db $db) | Supabase HTTP $supa"
+            # A redeploy can briefly return 5xx; warn instead of killing the
+            # loop. The next run reports a persistent outage as a failure.
+            if [ "$api" != "200" ] || [ "$db" != "up" ] || [ "$supa" != "200" ]; then
+              echo "::warning::A service did not answer normally on this ping."
+            fi
+          done
